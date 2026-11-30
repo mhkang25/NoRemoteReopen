@@ -1,0 +1,62 @@
+﻿No Remote Reopen (NoRemoteReopen) v1.1.0 - Notepad++ plugin
+
+What it does
+  When Notepad++ exits, files on other computers (UNC paths such as \\server\share\...
+  and mapped network drives) are removed from the saved session, so the next start
+  does not wait for the network (which can take a long time if that computer is off).
+  - Removed files are put on top of the recent files list (File menu) for easy reopening.
+  - Network files with unsaved changes stay in the session (their snapshot is never lost).
+  - Local files, unsaved "new n" tabs and snapshot backups are left untouched.
+  - The UI is English; it is Korean when Notepad++ runs with the Korean localization.
+
+Supported
+  Notepad++ 64-bit (x64) and 32-bit (x86). Tested with 8.7 and 8.9.6.2.
+
+Install
+  1. Unzip anywhere.
+  2. Right-click 설치.ps1 (= install) > "Run with PowerShell".
+  3. Accept the UAC prompt.
+  4. The script finds installed Notepad++ (64- and 32-bit) and copies the matching DLL
+     (x64\ or x86\). If Notepad++ is running it asks whether to send a close request
+     (like clicking X) or to wait until you close it. It never kills Notepad++.
+  5. Start Notepad++: Plugins > No Remote Reopen.
+  Target, e.g.: C:\Program Files\Notepad++\plugins\NoRemoteReopen\NoRemoteReopen.dll
+
+  Unattended:
+    powershell -ExecutionPolicy Bypass -File 설치.ps1 -CloseNpp -TimeoutSec 120 -NoPause
+    -NppDir <folder>   install only into that Notepad++ folder
+    -CloseNpp          send a close request to running Notepad++ without asking (no kill)
+    -TimeoutSec <n>    give up if Notepad++ is still running after n seconds (exit code 2)
+    -NoPause           do not wait for Enter at the end
+
+  Manual install: close Notepad++ and copy the DLL of your architecture to
+  <Notepad++>\plugins\NoRemoteReopen\NoRemoteReopen.dll
+
+Upgrading from NppLocalSession 1.0.x (the earlier private name)
+  The installer removes plugins\NppLocalSession (the two must not run together) and moves
+  NppLocalSession.ini/.log to NoRemoteReopen.ini/.log. Existing *.nls-original.bak backups are
+  kept and still count as the original backup.
+
+Menu (Plugins > No Remote Reopen)
+  Drop network files from session on exit    default on
+  Also clean recent files list               default off (then nothing is added to it either)
+  Also clean Find in Files folder history    default off
+  Close network files now                    closes unmodified network tabs, reports modified ones
+  About                                      shows the settings and log file locations
+
+Settings and log
+  %APPDATA%\Notepad++\plugins\Config\NoRemoteReopen.ini
+  %APPDATA%\Notepad++\plugins\Config\NoRemoteReopen.log
+
+Undo
+  The first cleanup keeps one copy of the originals:
+    %APPDATA%\Notepad++\session.xml.nrr-original.bak
+    %APPDATA%\Notepad++\config.xml.nrr-original.bak
+  With Notepad++ closed, copy them back to their original names.
+
+Uninstall
+  Right-click 제거.ps1 (= uninstall) > "Run with PowerShell" (same switches as install).
+  Only the plugin folder is removed; settings, log and backups stay.
+
+License
+  GPL-3.0-or-later (LICENSE.txt)

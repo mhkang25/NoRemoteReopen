@@ -1,0 +1,31 @@
+#pragma code_page(65001)
+#include <winver.h>
+#include "Version.h"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION NRR_VERSION_MAJOR,NRR_VERSION_MINOR,NRR_VERSION_PATCH,0
+ PRODUCTVERSION NRR_VERSION_MAJOR,NRR_VERSION_MINOR,NRR_VERSION_PATCH,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS 0x0L
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "No Remote Reopen - Notepad++ plugin that keeps network files out of the saved session"
+            VALUE "FileVersion", NRR_VERSION_STR
+            VALUE "InternalName", "NoRemoteReopen"
+            VALUE "OriginalFilename", "NoRemoteReopen.dll"
+            VALUE "ProductName", "No Remote Reopen"
+            VALUE "ProductVersion", NRR_VERSION_STR
+            VALUE "LegalCopyright", "Copyright (C) 2026 mhkang25. GPL-3.0-or-later"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

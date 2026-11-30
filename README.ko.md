@@ -1,0 +1,84 @@
+# 원격 파일 다시 안 열기 (No Remote Reopen, NoRemoteReopen)
+
+Notepad++ 플러그인. Notepad++ 를 끌 때 다른 PC(네트워크) 파일을 세션에서 빼서, 다음 실행 때
+네트워크 접속(상대 PC가 꺼져 있으면 수십 초)을 기다리지 않게 한다.
+Notepad++ x64·x86. 8.7(x64), 8.9.6.2(x64·x86)에서 시험함. 영어 설명은 [README.md](README.md).
+
+예전 이름은 NppLocalSession(1.0.x, 비공개)이다. 설치 스크립트가 옛 `plugins\NppLocalSession` 폴더를 지우고
+`NppLocalSession.ini`/`.log` 를 새 이름으로 옮긴다. 플러그인도 처음 켤 때 옮기고, 이미 있는 `*.nls-original.bak` 를
+원본 백업으로 인정한다.
+
+## 동작
+
+- 끌 때 `session.xml` 에서 네트워크 파일의 `<File>` 만 뺀다. 뺀 파일은 최근 파일 목록 맨 위에 넣는다.
+- 네트워크 파일이라도 저장 안 한 변경(스냅샷, `backupFilePath`)이 있으면 남긴다. 데이터를 잃지 않는 쪽을 골랐다.
+- 로컬 파일, 저장 안 한 '새로운 n' 탭, 스냅샷 백업 파일은 건드리지 않는다.
+- 선택: 최근 파일 목록, '파일에서 찾기' 폴더 기록의 네트워크 항목도 뺀다.
+- 메뉴 "열린 네트워크 파일 지금 닫기": 수정 안 한 네트워크 탭을 닫고, 수정 중인 탭은 남기고 알려 준다.
+- 화면 글자는 영어가 기본. Notepad++ 가 한국어(`korean.xml`)면 한국어로 나온다.
+
+## 정리 시점 (Notepad++ 소스 근거)
+
+`PowerEditor/src/NppBigSwitch.cpp` `case WM_CLOSE` 순서는 8.7 과 8.9.6.2 가 같다.
+`NPPN_BEFORESHUTDOWN`(8.7: 2684 / 8.9.6.2: 2683) → 세션 목록 확정(2702 / 2701) → `NPPN_SHUTDOWN`(2748 / 2752)
+→ config.xml 저장(2753~2758 / 2763~2769) → session.xml 저장(2778 / 2784) → `DestroyWindow`(2807 / 2813).
+
+알림은 모두 파일을 쓰기 전에 오므로, 메인 창을 서브클래싱해 `NPPN_SHUTDOWN` 뒤의 `WM_DESTROY` 에서 두 파일을 고친다.
+
+버전 차이: 8.9.3 부터 config.xml 을 pugixml 로, 그 전에는 TinyXml 로 쓴다. 플러그인이 최근 파일 목록에
+넣는 항목의 엔티티 형식(BMP 밖 문자)만 달라서 `NPPM_GETNPPVERSION` 으로 나눈다. 8.9.x 의 config.xml 에 있는
+HMAC 은 shortcuts.xml 용이라 상관없다.
+
+## 안전 장치
+
+- XML 은 바이트 위치를 기억하는 파서로 읽고 지울 요소의 범위만 잘라낸다. 나머지 바이트(엔티티·들여쓰기)는 그대로.
+- 결과를 다시 파싱해 확인한 뒤, 임시 파일 → 디스크 반영 → 다시 읽어 비교 → `MoveFileEx` 로 교체. 실패하면 원본 유지.
+- 처음 정리할 때 `session.xml.nrr-original.bak`, `config.xml.nrr-original.bak` 를 한 번만 만든다.
+
+## 메뉴 · 설정
+
+| 항목 | 기본 | ini 키 |
+|---|---|---|
+| 끌 때 세션에서 네트워크 파일 빼기 | 켬 | `Session` |
+| 최근 파일 목록도 정리 | 끔 | `RecentFiles` |
+| 찾기 폴더 기록도 정리 | 끔 | `FindFolders` |
+| 열린 네트워크 파일 지금 닫기 | — | |
+| 정보 | — | |
+
+설정 `%APPDATA%\Notepad++\plugins\Config\NoRemoteReopen.ini`, 기록 `NoRemoteReopen.log`(영어).
+
+## 빌드 · 배포
+
+```
+powershell -ExecutionPolicy Bypass -File build.ps1      # x64·x86 DLL + 단위 시험
+powershell -ExecutionPolicy Bypass -File package.ps1    # build\release(또는 -OutDir 폴더)에 zip 3개 + SHA256
+```
+
+- `NoRemoteReopen_v1.1.0.zip`: 설치용. `x64\`·`x86\` DLL, `설치.ps1`, `제거.ps1`, `설치_방법.txt`, `INSTALL.txt`, `LICENSE.txt`.
+- `NoRemoteReopen_v1.1.0_x64.zip`, `_x86.zip`: 공식 플러그인 목록(Plugins Admin) 형식. DLL 이 zip 최상위.
+- `build\package\nppPluginList-entries.json`: nppPluginList 에 넣을 항목(다운로드 주소는 GitHub Release `v<버전>`).
+
+## 설치 · 제거
+
+`dist\설치_방법.txt` 참고. `설치.ps1` / `제거.ps1` 은 관리자 권한으로 실행되고, 설치된 Notepad++ 마다
+x64/x86 을 판별해 맞는 DLL 을 복사한다. 레지스트리와 Program Files, Program Files (x86) 를 찾는다.
+Notepad++ 는 강제로 끄지 않는다. 비대화형: `-NppDir`, `-CloseNpp`(정상 닫기 요청만), `-TimeoutSec`, `-NoPause`.
+
+## 시험
+
+- 단위 시험 `tests\TestMain.cpp` — `build.ps1` 이 두 아키텍처 모두 실행.
+- 통합 시험 `tests\sandbox\Run-SandboxTests.ps1` — sandbox 의 포터블 Notepad++ 를 `-multiInst` 로 띄워 시험.
+  사용자 화면에 창이 뜨지 않게 `tests\sandbox\Invoke-HiddenDesktop.ps1` 로 별도 데스크톱에서 돌린다.
+
+## 남은 위험
+
+- Notepad++ 가 강제 종료되거나 충돌하면 정리가 안 된다.
+- 수정 중인 네트워크 파일은 일부러 세션에 남긴다.
+- 끊겨서 정의되지 않았고 `HKCU\Network` 에도 없는 드라이브는 로컬로 보고 남긴다(다음 실행 때 바로 실패하므로 느리지 않음).
+- Notepad++ 가 종료 순서를 바꾸면 정리가 효과 없어진다(해는 없음). 업데이트 뒤 기록 파일로 확인.
+- 폴더 작업 공간, 열기 대화상자의 마지막 폴더 같은 다른 네트워크 경로는 다루지 않는다.
+- DLL 은 서명되지 않았다.
+
+## 라이선스
+
+GPL-3.0-or-later ([LICENSE](LICENSE)). Notepad++ 플러그인 헤더(GPL-3.0)를 포함하므로 GPL-3.0 을 골랐다.
