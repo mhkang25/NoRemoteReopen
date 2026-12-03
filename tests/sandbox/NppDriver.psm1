@@ -18,6 +18,7 @@ public static class NlsWin
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
     [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
@@ -183,7 +184,10 @@ function Close-NppDialog($npp, [scriptblock]$BeforeClose = $null, [int]$WaitSec 
                 $texts = [NlsWin]::Children($h) | Where-Object { [NlsWin]::ClassOf($_) -eq 'Static' } | ForEach-Object { [NlsWin]::TextOf($_) }
                 if ($BeforeClose) { & $BeforeClose }
                 [void][NlsWin]::PostMessage($h, $script:WM_COMMAND, [IntPtr]1, [IntPtr]::Zero)  # IDOK
-                Start-Sleep -Milliseconds 500
+                # wait until it is gone, so the next Close-NppDialog does not read this one again
+                $gone = (Get-Date).AddSeconds(5)
+                while ([NlsWin]::IsWindow($h) -and (Get-Date) -lt $gone) { Start-Sleep -Milliseconds 100 }
+                Start-Sleep -Milliseconds 300
                 return (($texts | Where-Object { $_ }) -join "`n")
             }
         }
