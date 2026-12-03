@@ -190,6 +190,10 @@ net use Y: /delete
 - Other network paths (Folder as Workspace, last folder of the Open dialog, ...) are not handled.
 - The DLL is not code-signed.
 
+## Changes
+
+See [CHANGELOG.md](CHANGELOG.md).
+
 ## Author
 
 Developed by KangSinJung (mhkang25@gmail.com). The About dialog shows

@@ -1,4 +1,4 @@
-﻿No Remote Reopen (NoRemoteReopen) v1.1.0 - Notepad++ plugin
+﻿No Remote Reopen (NoRemoteReopen) v1.2.0 - Notepad++ plugin
 
 What it does
   When Notepad++ exits, files on other computers (UNC paths such as \\server\share\...

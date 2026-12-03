@@ -70,8 +70,8 @@ powershell -ExecutionPolicy Bypass -File package.ps1    # build\release(또는 -
 arm64 는 VS 의 "MSVC ARM64 빌드 도구" 가 있어야 만든다(x64 PC 에서 크로스 빌드). 없으면 경고만 내고 x64·x86 만 만든다.
 DLL 마다 `dumpbin /headers` 로 머신 타입(`8664`/`14C`/`AA64`)을 확인한다. arm64 단위 시험은 ARM64 PC 에서만 돈다.
 
-- `NoRemoteReopen_v1.1.0.zip`: 설치용. `x64\`·`x86\`(·`arm64\`) DLL, `설치.ps1`, `제거.ps1`, `설치_방법.txt`, `INSTALL.txt`, `LICENSE.txt`.
-- `NoRemoteReopen_v1.1.0_x64.zip`, `_x86.zip`, `_arm64.zip`: 공식 플러그인 목록(Plugins Admin) 형식. DLL 이 zip 최상위.
+- `NoRemoteReopen_v1.2.0.zip`: 설치용. `x64\`·`x86\`(·`arm64\`) DLL, `설치.ps1`, `제거.ps1`, `설치_방법.txt`, `INSTALL.txt`, `LICENSE.txt`.
+- `NoRemoteReopen_v1.2.0_x64.zip`, `_x86.zip`, `_arm64.zip`: 공식 플러그인 목록(Plugins Admin) 형식. DLL 이 zip 최상위.
 - `build\package\nppPluginList-entries.json`: nppPluginList 에 넣을 항목(다운로드 주소는 GitHub Release `v<버전>`).
 
 ## 설치 · 제거
@@ -106,6 +106,10 @@ Notepad++ 는 강제로 끄지 않는다. 비대화형: `-NppDir`, `-CloseNpp`(�
 - Notepad++ 가 종료 순서를 바꾸면 정리가 효과 없어진다(해는 없음). 업데이트 뒤 기록 파일로 확인.
 - 폴더 작업 공간, 열기 대화상자의 마지막 폴더 같은 다른 네트워크 경로는 다루지 않는다.
 - DLL 은 서명되지 않았다.
+
+## 변경 기록
+
+[CHANGELOG.md](CHANGELOG.md) 참고.
 
 ## 만든 사람
 

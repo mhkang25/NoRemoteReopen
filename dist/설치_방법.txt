@@ -1,4 +1,4 @@
-﻿Notepad++ 플러그인 "원격 파일 다시 안 열기" (No Remote Reopen, NoRemoteReopen) v1.1.0
+﻿Notepad++ 플러그인 "원격 파일 다시 안 열기" (No Remote Reopen, NoRemoteReopen) v1.2.0
 
 하는 일
   Notepad++ 를 끌 때 다른 PC 파일(\\server\share\... 나 Z: 같은 네트워크 드라이브)을
