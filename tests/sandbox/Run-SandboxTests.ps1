@@ -325,6 +325,46 @@ if (-not $Only -or $Only -eq 'K') {
     [void](Close-SandboxNpp $n)
 }
 
+# ---------------------------------------------------------------- F. killed Notepad++ (taskkill /f)
+if (-not $Only -or $Only -eq 'F') {
+    Write-Host "`n[F] killed Notepad++ (no exit cleanup): session.xml written while running must not keep network files"
+    $sessionAfterKill = {
+        param([int]$Session)
+        Reset-Sandbox
+        Set-Options $Session 0 0
+        $n = Start-SandboxNpp $nppDir @($localA, $netA, $netB, $netDirty)
+        Select-Doc $n 3; Send-Text $n 'DIRTY-NET '
+        Select-Doc $n 0; Send-Text $n 'LOCAL-EDIT '
+        Start-Sleep -Seconds 9   # snapshot backup (7 s period) -> Notepad++ writes session.xml
+        $running = @((Session-Files).Name)
+        & taskkill.exe /f /pid $n.Process.Id | Out-Null
+        [void]$n.Process.WaitForExit(10000)
+        return , $running
+    }
+    # control: plugin option off -> the file written while running holds the network files
+    $off = & $sessionAfterKill 0
+    Write-Host ("  option off, session.xml at kill: " + ($off -join ' | '))
+    Check (($off -contains $netA) -and ($off -contains $netB)) 'control (option off): Notepad++ wrote the network files into session.xml while running'
+
+    $on = & $sessionAfterKill 1
+    Write-Host ("  option on,  session.xml at kill: " + ($on -join ' | '))
+    Check ($on -contains $localA) 'session.xml was written while running (local file in it)'
+    Check (-not ($on -contains $netA) -and -not ($on -contains $netB)) 'network files removed right after Notepad++ wrote session.xml'
+    Check ($on -contains $netDirty) 'modified network file kept (snapshot)'
+    Check ((Get-Content $log -Raw -Encoding UTF8) -match 'session \(running\): removed') 'log: cleanup while running'
+
+    Write-Host '  restart after taskkill /f'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $n = Start-SandboxNpp $nppDir -TimeoutSec 60 -DialogButton 'Always load network paths'
+    Write-Host "  window after $($sw.ElapsedMilliseconds) ms, $(Get-OpenFileCount $n) tabs"
+    Check (@(Get-StartDialogs).Count -eq 0) 'no network path question at the restart'
+    Check ((Get-OpenFileCount $n) -eq 2) '2 tabs reopened (local + modified network file), unmodified network files not reopened'
+    Save-Shot "$Npp-F-restart-after-kill" $n
+    [void](Close-SandboxNpp $n)
+    $names = @((Session-Files).Name)
+    Check (-not ($names -contains $netA) -and -not ($names -contains $netB)) 'after normal exit: still no unmodified network file'
+}
+
 # ---------------------------------------------------------------- U. unreachable host in session + recent files
 if (-not $Only -or $Only -eq 'U') {
     $deadA = '\\nonexistent-host\share\a.txt'

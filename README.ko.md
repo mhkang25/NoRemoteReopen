@@ -11,6 +11,8 @@ Notepad++ x64·x86·ARM64. 8.7(x64), 8.9.6.2(x64·x86), GitHub Actions 러너의
 ## 동작
 
 - 끌 때 `session.xml` 에서 네트워크 파일의 `<File>` 만 뺀다. 뺀 파일은 최근 파일 목록 맨 위에 넣는다.
+- 실행 중에도 Notepad++ 가 `session.xml` 을 쓸 때마다(스냅샷·백업 변화) 바로 뒤에 네트워크 항목을 뺀다.
+  그래서 강제 종료나 충돌 뒤에 다시 켜도 원격 파일을 열지 않는다.
 - 네트워크 파일이라도 저장 안 한 변경(스냅샷, `backupFilePath`)이 있으면 남긴다. 데이터를 잃지 않는 쪽을 골랐다.
 - 로컬 파일, 저장 안 한 '새로운 n' 탭, 스냅샷 백업 파일은 건드리지 않는다.
 - 선택: 최근 파일 목록, '파일에서 찾기' 폴더 기록의 네트워크 항목도 뺀다.
@@ -24,6 +26,17 @@ Notepad++ x64·x86·ARM64. 8.7(x64), 8.9.6.2(x64·x86), GitHub Actions 러너의
 → config.xml 저장(2753~2758 / 2763~2769) → session.xml 저장(2778 / 2784) → `DestroyWindow`(2807 / 2813).
 
 알림은 모두 파일을 쓰기 전에 오므로, 메인 창을 서브클래싱해 `NPPN_SHUTDOWN` 뒤의 `WM_DESTROY` 에서 두 파일을 고친다.
+
+강제 종료·충돌(WM_CLOSE·WM_DESTROY 없음): 스냅샷·백업이 켜져 있으면 Notepad++ 는 실행 중에도 session.xml 을 쓴다.
+`FileManager::backupCurrentBuffer`(`ScintillaComponent/Buffer.cpp`) → `saveCurrentSession` →
+`SendMessage(NPPM_INTERNAL_SAVECURRENTSESSION)`(`resource.h` 의 `WM_USER + 39`, 8.7·8.9.9.1 같음) → `writeSession`.
+서브클래스가 이 메시지 처리 바로 뒤에 session.xml 을 정리한다(수정 중인 네트워크 파일은 남기는 규칙 그대로).
+
+시작할 때 정리는 그 실행에는 효과가 없다. `NppParameters::load()`(`winmain.cpp`, 메인 창을 만들기 전)가 session.xml 을
+메모리로 읽고(8.9.9 의 "Network Path Warning" 도 여기서 묻는다), 플러그인은 그 뒤 `WM_CREATE` 에서 로드되며,
+`loadLastSession()` 은 메모리의 목록을 연다. 그래도 플러그인 로드(`setInfo`) 때 디스크의 session.xml 을 정리해서,
+그 실행에서 또 강제 종료돼도 다시 열리지 않게 한다. 최근 파일 목록도 메모리에 있고 항목을 빼는 플러그인 메시지가
+없어서 다음 정상 종료 때 정리한다(강제 종료는 config.xml 을 쓰지 않고, 최근 파일은 시작할 때 열지 않는다).
 
 버전 차이: 8.9.3 부터 config.xml 을 pugixml 로, 그 전에는 TinyXml 로 쓴다. 플러그인이 최근 파일 목록에
 넣는 항목의 엔티티 형식(BMP 밖 문자)만 달라서 `NPPM_GETNPPVERSION` 으로 나눈다. 8.9.x 의 config.xml 에 있는
@@ -74,13 +87,20 @@ Notepad++ 는 강제로 끄지 않는다. 비대화형: `-NppDir`, `-CloseNpp`(�
   사용자 화면에 창이 뜨지 않게 `tests\sandbox\Invoke-HiddenDesktop.ps1` 로 별도 데스크톱에서 돌린다.
 - CI(`.github/workflows/build.yml`) — `windows-2022` 에서 x64·x86·arm64(크로스) 빌드와 zip 을 만들고,
   공식 포터블 Notepad++(`NPP_VERSION`)를 받아 `windows-11-arm`(ARM64) · `windows-2022`(x64·x86)에서 통합 시험을 돌린다.
-  시나리오 U 는 `session.xml`·최근 파일 목록에 `\nonexistent-host\share\...` 와 접속되는 UNC 파일을 넣고 다음 실행 때 로컬 파일만 열리는지 본다.
+  시나리오 F 는 실행 중 session.xml 이 쓰인 뒤 `taskkill /f` 로 끄고, 다시 켤 때 수정 안 한 원격 파일이 안 열리는지 본다
+  (옵션을 끈 대조 실행 포함).
+  시나리오 U 는 `session.xml`·최근 파일 목록에 `\\nonexistent-host\share\...` 와 접속되는 UNC 파일을 넣고 다음 실행 때 로컬 파일만 열리는지 본다.
   화면 캡처·`session.xml`·`config.xml`·기록 파일을 artifact 로 올린다.
   Notepad++ 8.9.9.1 은 세션에 네트워크 파일이 있으면 시작할 때 "Network Path Warning ... Load anyway?" 를 묻는다.
 
 ## 남은 위험
 
-- Notepad++ 가 강제 종료되거나 충돌하면 정리가 안 된다.
+- 플러그인이 켜지기 전에 이미 session.xml 에 있던 네트워크 파일(예: 옛 버전이나 플러그인을 끈 상태에서 저장됨)은
+  그 실행에서 한 번 열린다. 플러그인이 로드될 때 파일을 정리하므로 다음부터는 안 열린다.
+- 스냅샷·백업을 끄면 Notepad++ 는 종료할 때만 session.xml 을 쓴다. 그때 강제 종료하면 지난 정상 종료 때(이미 정리된) 파일이 남는다.
+- 실행 중 정리는 내부 메시지 번호(`WM_USER + 39`)에 기대므로, 앞으로 Notepad++ 가 이 번호를 바꾸면 종료 때 정리만 남는다
+  (기록 파일에 `session (running)` 이 나오는지 확인).
+- 강제 종료 뒤 최근 파일 목록은 마지막 정상 종료 때 쓴 그대로다.
 - 수정 중인 네트워크 파일은 일부러 세션에 남긴다.
 - 끊겨서 정의되지 않았고 `HKCU\Network` 에도 없는 드라이브는 로컬로 보고 남긴다(다음 실행 때 바로 실패하므로 느리지 않음).
 - Notepad++ 가 종료 순서를 바꾸면 정리가 효과 없어진다(해는 없음). 업데이트 뒤 기록 파일로 확인.

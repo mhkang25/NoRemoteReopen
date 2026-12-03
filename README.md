@@ -16,6 +16,9 @@ itself also moves them on first start and accepts an existing `*.nls-original.ba
 
 - On exit, removes only the network `<File>` entries from `session.xml`. The removed files are
   added on top of the recent files list so they are easy to reopen.
+- Also while Notepad++ runs: every time Notepad++ itself writes `session.xml` (snapshot/backup
+  changes), the network entries are removed right after. So a killed or crashed Notepad++ does
+  not reopen them either.
 - A network file with unsaved changes (a snapshot, `backupFilePath`) stays in the session.
   Losing data is worse than one slow file at the next start. It is written to the log.
 - Local files, unsaved "new n" tabs and snapshot backup files are never touched.
@@ -55,6 +58,20 @@ single tab from the session list. Closing tabs in `NPPN_BEFORESHUTDOWN` would lo
 user cancels the exit. So the main window is subclassed (`SetWindowSubclass`) and the files are
 fixed in the `WM_DESTROY` that follows `NPPN_SHUTDOWN`: right after both files were written, on
 the same UI thread. Windows shutdown (`WM_ENDSESSION`) goes through the same code.
+
+Kill or crash (no `WM_CLOSE`, no `WM_DESTROY`): with snapshot/backup on, Notepad++ also writes
+`session.xml` while it runs: `FileManager::backupCurrentBuffer` (`ScintillaComponent/Buffer.cpp`)
+-> `Notepad_plus::saveCurrentSession` -> `SendMessage(NPPM_INTERNAL_SAVECURRENTSESSION)`
+(`WM_USER + 39` in `resource.h`, same in 8.7 and 8.9.9.1) -> `NppBigSwitch.cpp` `writeSession`.
+The subclass cleans `session.xml` right after that message (same rules: modified network files
+stay). The plugin cannot change the session of the current start: `NppParameters::load()`
+(`winmain.cpp`, before the main window exists) reads `session.xml` into memory, and in 8.9.9 also
+asks the "Network Path Warning" there; plugins are loaded later (`Notepad_plus::init` ->
+`loadPlugins`, in `WM_CREATE`) and `loadLastSession()` opens the in-memory list. At load
+(`setInfo`) the plugin still cleans the file on disk, so another kill in that run does not bring
+the files back. The recent files list is in memory too and Notepad++ has no plugin message to
+remove an entry; it is cleaned at the next normal exit (a kill does not write `config.xml`, and
+recent entries are never opened at start).
 
 Version differences: 8.9.3+ writes config.xml with pugixml, earlier versions with TinyXml.
 Only the encoding of entries the plugin adds to the recent list depends on it: characters outside
@@ -147,15 +164,24 @@ net use Y: /delete
   on `windows-2022` and makes the release zips. The `npp-test` jobs download the official
   Notepad++ portable build (`NPP_VERSION`) and run the integration tests on `windows-11-arm`
   (ARM64, plus the arm64 unit tests) and `windows-2022` (x64, x86), with an SMB share of
-  `sandbox\netshare` as the network location. Scenario U seeds `session.xml` and the recent files
-  list with `\nonexistent-host\share\...` and a reachable UNC file and checks that only the local
+  `sandbox\netshare` as the network location. Scenario F kills Notepad++ (`taskkill /f`) after
+  it wrote `session.xml` while running and checks that the restart opens no unmodified network
+  file (with a control run where the option is off). Scenario U seeds `session.xml` and the recent files
+  list with `\\nonexistent-host\share\...` and a reachable UNC file and checks that only the local
   file comes back. Screenshots, `session.xml`, `config.xml` and the log are uploaded as artifacts.
   Notepad++ 8.9.9.1 asks "Network Path Warning ... Load anyway?" when the session has network
   files; scenario U answers it, and after the cleanup the next start has no such question.
 
 ## Known limits
 
-- If Notepad++ is killed or crashes, no cleanup happens.
+- Network files that were already in `session.xml` before the plugin started (e.g. written by
+  an older version or with the plugin disabled) are opened once more at that start; the file is
+  cleaned when the plugin loads, so not again.
+- With snapshot/backup off, Notepad++ writes `session.xml` only on exit; a kill then leaves the
+  file of the previous exit (already cleaned).
+- The run-time cleanup relies on the internal message number `WM_USER + 39`; if a future
+  Notepad++ changes it, only the exit cleanup is left (check the log for `session (running)`).
+- After a kill, the recent files list keeps what the last normal exit wrote.
 - A modified network file deliberately stays in the session.
 - A drive letter that is neither defined nor remembered (`HKCU\Network`) is treated as local
   and kept; the next start fails fast on the missing drive.

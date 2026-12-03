@@ -14,6 +14,17 @@
 // Every plugin notification arrives *before* the files are written, so the main window is
 // subclassed and the files are fixed in WM_DESTROY (right after both files were written, on
 // the same UI thread). Only a WM_DESTROY that follows NPPN_SHUTDOWN triggers the cleanup.
+//
+// Killed or crashed Notepad++ (no exit, no WM_DESTROY): session.xml is also written while
+// Notepad++ runs. With snapshot/backup on, FileManager::backupCurrentBuffer (Buffer.cpp) calls
+// Notepad_plus::saveCurrentSession -> SendMessage(NPPM_INTERNAL_SAVECURRENTSESSION =
+// WM_USER + 39, same in 8.7 and 8.9.9.1) -> NppBigSwitch.cpp writes session.xml. The subclass
+// cleans session.xml right after that message is handled, so the file on disk never keeps
+// unmodified network files, and a start after a kill does not reopen them.
+// Plugins cannot change the session of the current start: NppParameters::load() (winmain.cpp,
+// before the main window exists) reads session.xml into memory, plugins are loaded later in
+// WM_CREATE (Notepad_plus::init -> loadPlugins), and loadLastSession() opens the in-memory list.
+// setInfo still cleans the file on disk, so a second kill/crash in this run does not reopen them.
 
 #include <windows.h>
 #include <commctrl.h>
@@ -44,6 +55,8 @@ const wchar_t kLegacyIniName[] = L"NppLocalSession.ini";
 const wchar_t kLegacyLogName[] = L"NppLocalSession.log";
 const wchar_t kLegacyBackupSuffix[] = L".nls-original.bak";
 const UINT_PTR kSubclassId = 0x4E525231; // 'NRR1'
+// Notepad++ resource.h: NOTEPADPLUS_USER_INTERNAL (WM_USER) + 39; writes session.xml at run time
+const UINT kNppmInternalSaveCurrentSession = WM_USER + 39;
 
 enum MenuIndex
 {
@@ -80,6 +93,7 @@ struct PluginState
     EscapeStyle escapeStyle = EscapeStyle::TinyXml;
     bool shutdownConfirmed = false;
     bool cleanupDone = false;
+    std::wstring lastSessionLog; // runtime cleanups log only when the message changes
     bool subclassed = false;
 };
 
@@ -335,7 +349,16 @@ void MigrateLegacyFiles()
         ::MoveFileExW(oldLog.c_str(), g.logPath.c_str(), MOVEFILE_COPY_ALLOWED);
 }
 
-void CleanSessionFile(NetPathClassifier& cls, std::vector<std::wstring>& removed)
+// quiet: runtime cleanup (may run often) - a log line is written only when it differs from the last one
+void SessionLog(const std::wstring& line, bool quiet)
+{
+    if (quiet && line == g.lastSessionLog)
+        return;
+    g.lastSessionLog = line;
+    Log(line);
+}
+
+void CleanSessionFile(NetPathClassifier& cls, std::vector<std::wstring>& removed, const wchar_t* when = L"", bool quiet = false)
 {
     std::string in;
     bool exists = false;
@@ -352,7 +375,7 @@ void CleanSessionFile(NetPathClassifier& cls, std::vector<std::wstring>& removed
         return;
     }
     if (!r.keptDirty.empty())
-        Log(L"session: kept (unsaved changes) - " + JoinList(r.keptDirty));
+        SessionLog(std::wstring(L"session") + when + L": kept (unsaved changes) - " + JoinList(r.keptDirty), quiet);
     if (r.output == in)
         return;
 
@@ -363,7 +386,25 @@ void CleanSessionFile(NetPathClassifier& cls, std::vector<std::wstring>& removed
         return;
     }
     removed = r.removed;
-    Log(L"session: removed " + std::to_wstring(r.removed.size()) + L" network file(s) - " + JoinList(r.removed));
+    SessionLog(std::wstring(L"session") + when + L": removed " + std::to_wstring(r.removed.size()) + L" network file(s) - " +
+                   JoinList(r.removed), quiet);
+}
+
+// session.xml only, while Notepad++ runs (start, and every time Notepad++ writes it)
+void RunSessionCleanup(const wchar_t* when, bool quiet)
+{
+    if (!g.cfg.session || g.sessionPath.empty())
+        return;
+    try
+    {
+        NetPathClassifier cls;
+        std::vector<std::wstring> removed;
+        CleanSessionFile(cls, removed, when, quiet);
+    }
+    catch (...)
+    {
+        Log(L"exception, session cleanup stopped - file untouched");
+    }
 }
 
 void CleanConfigFile(NetPathClassifier& cls, const std::vector<std::wstring>& removedFromSession)
@@ -426,6 +467,15 @@ void RunExitCleanup()
 
 LRESULT CALLBACK MainWndSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR)
 {
+    if (msg == kNppmInternalSaveCurrentSession)
+    {
+        // Notepad++ writes session.xml while handling it; clean right after (not during exit:
+        // the exit cleanup in WM_DESTROY handles that and also fixes config.xml)
+        LRESULT res = ::DefSubclassProc(hwnd, msg, wp, lp);
+        if (!g.shutdownConfirmed)
+            RunSessionCleanup(L" (running)", true);
+        return res;
+    }
     if (msg == WM_DESTROY)
     {
         // Notepad++ finishes writing config.xml and session.xml right before DestroyWindow.
@@ -663,6 +713,9 @@ extern "C" __declspec(dllexport) void setInfo(NppData data)
         MigrateLegacyFiles();
         LoadSettings();
         ResolvePaths();
+        // The session of this start is already in memory (see the top of this file); clean the
+        // file so a kill or crash before the next write does not bring the network files back.
+        RunSessionCleanup(L" (start)", false);
     }
     DetectNppVersion();
     SetLang(LangFromNativeLangXml());
