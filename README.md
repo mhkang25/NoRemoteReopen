@@ -164,6 +164,11 @@ net use Y: /delete
 - Other network paths (Folder as Workspace, last folder of the Open dialog, ...) are not handled.
 - The DLL is not code-signed.
 
+## Author
+
+Developed by KangSinJung (mhkang25@gmail.com). The About dialog shows
+`developed by : KangSinJung(mhkang25@gmail.com)` in every UI language.
+
 ## License
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). GPL-3.0 because the plugin includes the Notepad++

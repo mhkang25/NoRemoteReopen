@@ -87,6 +87,10 @@ Notepad++ 는 강제로 끄지 않는다. 비대화형: `-NppDir`, `-CloseNpp`(�
 - 폴더 작업 공간, 열기 대화상자의 마지막 폴더 같은 다른 네트워크 경로는 다루지 않는다.
 - DLL 은 서명되지 않았다.
 
+## 만든 사람
+
+KangSinJung (mhkang25@gmail.com). 정보 창에는 언어와 상관없이 `developed by : KangSinJung(mhkang25@gmail.com)` 이 나온다.
+
 ## 라이선스
 
 GPL-3.0-or-later ([LICENSE](LICENSE)). Notepad++ 플러그인 헤더(GPL-3.0)를 포함하므로 GPL-3.0 을 골랐다.

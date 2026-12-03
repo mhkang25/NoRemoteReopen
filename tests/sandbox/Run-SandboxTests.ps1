@@ -44,7 +44,10 @@ $menu = @{
     Recent  = 'Also clean recent files list'
     Find    = 'Also clean Find in Files folder history'
     Close   = 'Close network files now'
+    About   = 'About'
 }
+
+$developer = 'developed by : KangSinJung(mhkang25@gmail.com)'
 
 $script:pass = 0
 $script:fail = 0
@@ -287,6 +290,11 @@ if (-not $Only -or $Only -eq 'E') {
     Check ($msg -match 'Closed 2 network file') '2 network files closed'
     Check ($msg -match 'net_dirty') 'modified file reported as not closed'
     Check ((Get-OpenFileCount $n) -eq 2) '2 tabs left (local + modified)'
+    Invoke-NppMenu $n $menu.About
+    $msg = Close-NppDialog $n { Save-Shot "$Npp-E-about-english" }
+    Write-Host ("  about: " + ($msg -replace "`n", ' / '))
+    Check ($msg.Contains($developer)) 'About (English) shows the developer line'
+    Check ($msg -match 'Settings: ') 'About text in English'
     Start-Sleep -Seconds 8
     [void](Close-SandboxNpp $n)
     $names = (Session-Files).Name
@@ -305,6 +313,11 @@ if (-not $Only -or $Only -eq 'K') {
     $msg = Close-NppDialog $n { Save-Shot "$Npp-K-close-now-dialog-korean" }
     Write-Host ("  dialog: " + ($msg -replace "`n", ' / '))
     Check ($msg -match '1개를 닫았습니다') 'Korean dialog text'
+    Invoke-NppMenu $n '정보'
+    $msg = Close-NppDialog $n { Save-Shot "$Npp-K-about-korean" }
+    Write-Host ("  about: " + ($msg -replace "`n", ' / '))
+    Check ($msg.Contains($developer)) 'About (Korean) shows the same developer line'
+    Check ($msg -match '설정: ') 'About text in Korean'
     [void](Close-SandboxNpp $n)
     Remove-Item -Force $nativeLang
     $n = Start-SandboxNpp $nppDir

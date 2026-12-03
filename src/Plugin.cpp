@@ -556,7 +556,10 @@ void CloseNetworkFilesNow()
 
 void ShowAbout()
 {
-    std::wstring msg = std::wstring(T(Str::PluginName)) + L" " NRR_VERSION_W L"\n\n" + T(Str::AboutBody) + L"\n\n" +
+    // same line in every UI language
+    static const wchar_t kDeveloper[] = L"developed by : KangSinJung(mhkang25@gmail.com)";
+    std::wstring msg = std::wstring(T(Str::PluginName)) + L" " NRR_VERSION_W L"\n" + kDeveloper + L"\n\n" +
+                       T(Str::AboutBody) + L"\n\n" +
                        T(Str::AboutSettings) + g.iniPath + L"\n" + T(Str::AboutLog) + g.logPath + L"\n" +
                        T(Str::AboutSession) + (g.sessionPath.empty() ? std::wstring(T(Str::Unknown)) : g.sessionPath);
     ::MessageBoxW(g.npp._nppHandle, msg.c_str(), T(Str::PluginName), MB_OK | MB_ICONINFORMATION);
