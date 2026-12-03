@@ -8,12 +8,16 @@
     - Network drive: net use Y: \\localhost\C$\...\sandbox\netshare /persistent:no
 
   Run:  powershell -ExecutionPolicy Bypass -File tests\sandbox\Run-SandboxTests.ps1 -Npp npp896x86 -Drive Y
+  CI (.github/workflows/build.yml): -ShareUnc \\localhost\<share> (SMB share of sandbox\netshare),
+  -ShotDir <folder> saves screenshots (only works on a desktop that is shown).
   Never sends messages to any other Notepad++ process (windows are found by process ID only).
 #>
 param(
     [string]$Npp = 'npp87',
     [string]$Drive = 'Y',
-    [string]$Only = ''
+    [string]$Only = '',
+    [string]$ShareUnc = '',
+    [string]$ShotDir = ''
 )
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'NppDriver.psm1') -Force
@@ -33,7 +37,7 @@ $nativeLang = Join-Path $nppDir 'nativeLang.xml'
 $pristine = Join-Path $sandbox "$($Npp).config.pristine.xml"
 
 # \\localhost\C$\... UNC path to the share folder
-$shareUnc = '\\localhost\' + $share.Substring(0, 1) + '$' + $share.Substring(2)
+$shareUnc = if ($ShareUnc) { $ShareUnc.TrimEnd('\') } else { '\\localhost\' + $share.Substring(0, 1) + '$' + $share.Substring(2) }
 
 $menu = @{
     Session = 'Drop network files from session on exit'
@@ -47,6 +51,36 @@ $script:fail = 0
 function Check([bool]$cond, [string]$what) {
     if ($cond) { $script:pass++; Write-Host "  ok    $what" }
     else { $script:fail++; Write-Host "  FAIL  $what" -ForegroundColor Red }
+}
+
+# Full-screen PNG into $ShotDir with the Notepad++ window on top. Never fails the test.
+function Save-Shot([string]$Name, $npp = $null) {
+    if (-not $ShotDir) { return }
+    try {
+        New-Item -ItemType Directory -Force $ShotDir | Out-Null
+        Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+        if ($npp) { Show-NppOnTop $npp }
+        Start-Sleep -Milliseconds 700
+        $b = [Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height
+        $g = [Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+        $g.Dispose()
+        $file = Join-Path $ShotDir "$Name.png"
+        $bmp.Save($file, [Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        Write-Host "  screenshot $file ($($b.Width)x$($b.Height))"
+    } catch { Write-Host "  screenshot $Name not taken: $($_.Exception.Message)" }
+}
+
+# UTF-8 without BOM (Notepad++ <= 8.9.2 cannot read config.xml with a BOM)
+function Save-XmlNoBom([System.Xml.XmlDocument]$Doc, [string]$Path) {
+    $ws = New-Object System.Xml.XmlWriterSettings
+    $ws.Encoding = New-Object Text.UTF8Encoding($false)
+    $ws.Indent = $true
+    $ws.IndentChars = '    '
+    $w = [System.Xml.XmlWriter]::Create($Path, $ws)
+    try { $Doc.Save($w) } finally { $w.Close() }
 }
 
 function Load-Xml([string]$path) {
@@ -83,7 +117,7 @@ function Get-PeArch([string]$exe) {
         $fs.Position = 0x3C; $pe = $br.ReadInt32()
         $fs.Position = $pe + 4; $m = $br.ReadUInt16()
     } finally { $fs.Close() }
-    switch ($m) { 0x8664 { 'x64' } 0x14C { 'x86' } default { throw "unsupported machine 0x{0:X}" -f $m } }
+    switch ($m) { 0x8664 { 'x64' } 0x14C { 'x86' } 0xAA64 { 'arm64' } default { throw ("unsupported machine 0x{0:X}" -f $m) } }
 }
 
 # ---------------------------------------------------------------- setup
@@ -125,6 +159,7 @@ if (-not $Only -or $Only -eq 'A') {
     Set-Options 1 0 0
     $n = Start-SandboxNpp $nppDir @($localA, $localKo, $netA, $netKo, $netB, $netDirty)
     Check ((Get-OpenFileCount $n) -eq 6) '6 tabs open'
+    Save-Shot "$Npp-A-tabs-local-and-network" $n
     Check (Test-NppMenuChecked $n $menu.Session) 'menu (English) checked: session'
     Check (-not (Test-NppMenuChecked $n $menu.Recent)) 'menu not checked: recent files'
     Select-Doc $n 5; Send-Text $n 'DIRTY-NET '
@@ -247,7 +282,7 @@ if (-not $Only -or $Only -eq 'E') {
     $n = Start-SandboxNpp $nppDir @($localA, $netA, $netB, $netDirty)
     Select-Doc $n 3; Send-Text $n 'DIRTY '
     Invoke-NppMenu $n $menu.Close
-    $msg = Close-NppDialog $n
+    $msg = Close-NppDialog $n { Save-Shot "$Npp-E-close-now-dialog-english" }
     Write-Host ("  dialog: " + ($msg -replace "`n", ' / '))
     Check ($msg -match 'Closed 2 network file') '2 network files closed'
     Check ($msg -match 'net_dirty') 'modified file reported as not closed'
@@ -267,7 +302,7 @@ if (-not $Only -or $Only -eq 'K') {
     $n = Start-SandboxNpp $nppDir @($localA, $netA)
     Check (Test-NppMenuChecked $n '끌 때 세션에서 네트워크 파일 빼기') 'Korean menu item present and checked'
     Invoke-NppMenu $n '열린 네트워크 파일 지금 닫기'
-    $msg = Close-NppDialog $n
+    $msg = Close-NppDialog $n { Save-Shot "$Npp-K-close-now-dialog-korean" }
     Write-Host ("  dialog: " + ($msg -replace "`n", ' / '))
     Check ($msg -match '1개를 닫았습니다') 'Korean dialog text'
     [void](Close-SandboxNpp $n)
@@ -275,6 +310,74 @@ if (-not $Only -or $Only -eq 'K') {
     $n = Start-SandboxNpp $nppDir
     Check (Test-NppMenuChecked $n $menu.Session) 'back to English without nativeLang.xml'
     [void](Close-SandboxNpp $n)
+}
+
+# ---------------------------------------------------------------- U. unreachable host in session + recent files
+if (-not $Only -or $Only -eq 'U') {
+    $deadA = '\\nonexistent-host\share\a.txt'
+    $deadB = '\\nonexistent-host\share\b.txt'
+    Write-Host "`n[U] session.xml and recent files seeded with $deadA, $deadB and $netA"
+    Reset-Sandbox
+    Set-Options 1 1 0
+    # session.xml: local file, reachable UNC file, unreachable UNC file
+    $x = New-Object System.Xml.XmlDocument
+    $x.LoadXml('<?xml version="1.0" encoding="UTF-8" ?><NotepadPlus><Session activeView="0"><mainView activeIndex="0" /><subView activeIndex="0" /></Session></NotepadPlus>')
+    $mv = $x.SelectSingleNode('/NotepadPlus/Session/mainView')
+    foreach ($f in @($localA, $netA, $deadA)) {
+        $e = $x.CreateElement('File')
+        foreach ($kv in @(('firstVisibleLine', '0'), ('xOffset', '0'), ('scrollWidth', '1'), ('startPos', '0'), ('endPos', '0'), ('selMode', '0'),
+                ('offset', '0'), ('wrapCount', '1'), ('lang', 'None (Normal Text)'), ('encoding', '-1'), ('userReadOnly', 'no'), ('filename', $f),
+                ('backupFilePath', ''), ('originalFileLastModifTimestamp', '0'), ('originalFileLastModifTimestampHigh', '0'), ('tabColourId', '-1'))) {
+            $e.SetAttribute($kv[0], $kv[1])
+        }
+        [void]$mv.AppendChild($e)
+    }
+    Save-XmlNoBom $x $sessionXml
+    # config.xml: recent files with the unreachable host
+    $c = Load-Xml $configXml
+    $h = $c.DocumentElement.SelectSingleNode('History')
+    if (-not $h) { $h = $c.CreateElement('History'); $h.SetAttribute('nbMaxFile', '10'); [void]$c.DocumentElement.AppendChild($h) }
+    foreach ($f in @($deadB, $localKo)) { $e = $c.CreateElement('File'); $e.SetAttribute('filename', $f); [void]$h.AppendChild($e) }
+    Save-XmlNoBom $c $configXml
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    # Notepad++ 8.9.9 asks before loading network files of the session ("Network Path Warning");
+    # answer like a user who wants them loaded, so Notepad++ really opens the reachable one and tries the dead host.
+    try { $n = Start-SandboxNpp $nppDir -TimeoutSec 90 -DialogButton 'Always load network paths' }
+    catch {
+        Save-Shot "$Npp-U-start-failure"
+        Get-Process notepad++ -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$nppDir\*" } | Stop-Process -Force
+        throw
+    }
+    $start1 = $sw.ElapsedMilliseconds
+    $tabs1 = Get-OpenFileCount $n
+    Get-StartDialogs | ForEach-Object { Write-Host "  dialog answered: $_" }
+    Write-Host "  1st start (seeded session): window after $start1 ms, $tabs1 tabs"
+    Check ($tabs1 -ge 2) 'network file from the session was opened (local + network tabs)'
+    Check (Test-NppMenuChecked $n $menu.Session) 'plugin loaded (menu item present and checked)'
+    Save-Shot "$Npp-U1-seeded-session" $n
+    $ms = Close-SandboxNpp $n
+    Write-Host "  exit took $ms ms"
+    $names = @((Session-Files).Name)
+    Write-Host ("  session.xml after exit: " + ($names -join ' | '))
+    Check ($names -contains $localA) 'local file stays in session'
+    Check (-not ($names | Where-Object { $_ -like '\\*' })) 'no UNC entry left in session.xml'
+    $hist = @(History-Files)
+    Write-Host ("  recent files after exit: " + ($hist -join ' | '))
+    Check (-not ($hist | Where-Object { $_ -like '\\nonexistent-host\*' })) 'unreachable host gone from recent files'
+    Check ($hist -contains $localKo) 'local recent entry kept'
+    Check ((Get-Content $log -Raw -Encoding UTF8) -match 'removed') 'log written'
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $n = Start-SandboxNpp $nppDir -TimeoutSec 60 -DialogButton 'Always load network paths'
+    $start2 = $sw.ElapsedMilliseconds
+    $tabs2 = Get-OpenFileCount $n
+    Write-Host "  2nd start: window after $start2 ms, $tabs2 tabs"
+    Check (@(Get-StartDialogs).Count -eq 0) 'no dialog at the 2nd start'
+    Check ($tabs2 -eq 1) 'only the local file is reopened'
+    Save-Shot "$Npp-U2-restart-local-only" $n
+    [void](Close-SandboxNpp $n)
+    Check ((@((Session-Files).Name) -join '|') -eq $localA) 'session after 2nd exit: local file only'
 }
 
 Write-Host "`npassed $script:pass, failed $script:fail"

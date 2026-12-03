@@ -4,7 +4,8 @@ A Notepad++ plugin. When Notepad++ exits, files on other computers (UNC paths an
 network drives) are removed from the saved session, so the next start does not wait for the
 network. That wait can take tens of seconds when the other computer is off.
 
-Notepad++ x64 and x86. Tested with 8.7 (x64) and 8.9.6.2 (x64, x86).
+Notepad++ x64, x86 and ARM64. Tested with 8.7 (x64), 8.9.6.2 (x64, x86) and, on GitHub Actions
+runners, 8.9.9.1 (x64, x86, ARM64 on `windows-11-arm`).
 Korean description: [README.ko.md](README.ko.md).
 
 Formerly a private build named NppLocalSession (1.0.x). The installer removes the old
@@ -97,21 +98,24 @@ Settings: `<plugin config folder>\NoRemoteReopen.ini` (`[Settings]`). Log: `NoRe
 
 ## Build
 
-Visual Studio 2022 or later ("Desktop development with C++").
+Visual Studio 2022 or later ("Desktop development with C++"). ARM64 also needs the
+"MSVC ARM64 build tools" component; without it `build.ps1` builds x64 and x86 only (with a warning).
 
 ```
-powershell -ExecutionPolicy Bypass -File build.ps1      # x64 + x86 DLLs and unit tests
+powershell -ExecutionPolicy Bypass -File build.ps1      # x64 + x86 (+ arm64) DLLs and unit tests
+powershell -ExecutionPolicy Bypass -File build.ps1 -Arch arm64   # arm64 only, cross-compiled on x64
 powershell -ExecutionPolicy Bypass -File package.ps1    # + zips in build\release (or -OutDir <folder>)
 ```
 
-Output `build\x64\NoRemoteReopen.dll`, `build\x86\NoRemoteReopen.dll` (static CRT, no VC++
-redistributable needed). `src\npp\` holds copies of the Notepad++ v8.7 plugin headers (GPL).
+Output `build\<arch>\NoRemoteReopen.dll` (static CRT, no VC++ redistributable needed). Each DLL is
+checked with `dumpbin /headers` (machine `8664` / `14C` / `AA64`). The arm64 unit tests are built
+but only run on an ARM64 machine. `src\npp\` holds copies of the Notepad++ v8.7 plugin headers (GPL).
 
 `package.ps1` creates:
 
-- `NoRemoteReopen_v<ver>.zip`: installer package with `x64\` and `x86\` DLLs, `설치.ps1`
+- `NoRemoteReopen_v<ver>.zip`: installer package with `x64\`, `x86\` (and `arm64\`) DLLs, `설치.ps1`
   (install), `제거.ps1` (uninstall), `설치_방법.txt` (Korean), `INSTALL.txt`, `LICENSE.txt`.
-- `NoRemoteReopen_v<ver>_x64.zip`, `NoRemoteReopen_v<ver>_x86.zip`: Plugins Admin format,
+- `NoRemoteReopen_v<ver>_x64.zip`, `_x86.zip`, `_arm64.zip`: Plugins Admin format,
   the DLL at the zip root plus `LICENSE.txt` and `README.txt`.
 - `.sha256` for each zip, and `build\package\nppPluginList-entries.json` (entries for
   nppPluginList, pointing at the GitHub release `v<ver>`).
@@ -119,7 +123,7 @@ redistributable needed). `src\npp\` holds copies of the Notepad++ v8.7 plugin he
 ## Install / uninstall
 
 See `dist\INSTALL.txt`. In short: run `설치.ps1` (install) or `제거.ps1` (uninstall) with
-PowerShell. They need admin rights, detect x64/x86 per installation, look in the registry and in
+PowerShell. They need admin rights, detect x64/x86/ARM64 per installation, look in the registry and in
 Program Files / Program Files (x86), and never kill Notepad++. Unattended switches: `-NppDir`,
 `-CloseNpp` (normal close request only), `-TimeoutSec`, `-NoPause`.
 
@@ -138,6 +142,16 @@ net use Y: \\localhost\C$\<repo>\sandbox\netshare /persistent:no
 powershell -ExecutionPolicy Bypass -File tests\sandbox\Invoke-HiddenDesktop.ps1 -Npp npp896x86 -Drive Y
 net use Y: /delete
 ```
+
+- CI (`.github/workflows/build.yml`): the `build` job builds x64, x86 and arm64 (cross-compiled)
+  on `windows-2022` and makes the release zips. The `npp-test` jobs download the official
+  Notepad++ portable build (`NPP_VERSION`) and run the integration tests on `windows-11-arm`
+  (ARM64, plus the arm64 unit tests) and `windows-2022` (x64, x86), with an SMB share of
+  `sandbox\netshare` as the network location. Scenario U seeds `session.xml` and the recent files
+  list with `\nonexistent-host\share\...` and a reachable UNC file and checks that only the local
+  file comes back. Screenshots, `session.xml`, `config.xml` and the log are uploaded as artifacts.
+  Notepad++ 8.9.9.1 asks "Network Path Warning ... Load anyway?" when the session has network
+  files; scenario U answers it, and after the cleanup the next start has no such question.
 
 ## Known limits
 

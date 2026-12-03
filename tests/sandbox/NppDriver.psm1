@@ -26,6 +26,8 @@ public static class NlsWin
     [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr m, int pos);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr m, uint id, StringBuilder s, int n, uint flags);
     [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr m, uint id, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 
     public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
     public static string TextOf(IntPtr h) { var s = new StringBuilder(1024); GetWindowText(h, s, 1024); return s.ToString(); }
@@ -81,7 +83,10 @@ function Get-NppMainWindow([System.Diagnostics.Process]$p) {
     return [IntPtr]::Zero
 }
 
-function Start-SandboxNpp([string]$NppDir, [string[]]$Files = @()) {
+# -DialogButton: while waiting for the main window, press this button (text without '&') in any
+# dialog of the process, e.g. 'Always load network paths' for the "Network Path Warning" that
+# Notepad++ 8.9.9 shows when the session has network files. The dialog texts are in $script:StartDialogs.
+function Start-SandboxNpp([string]$NppDir, [string[]]$Files = @(), [int]$TimeoutSec = 20, [string]$DialogButton = '') {
     $exe = Join-Path $NppDir 'notepad++.exe'
     # -multiInst: never attach to an already running Notepad++ (no FindWindow, no messages to it).
     # No -nosession: session saving is what we test.
@@ -92,13 +97,38 @@ function Start-SandboxNpp([string]$NppDir, [string[]]$Files = @()) {
     $si.UseShellExecute = $false
     $si.WorkingDirectory = $NppDir
     $p = [Diagnostics.Process]::Start($si)
-    $deadline = (Get-Date).AddSeconds(20)
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $script:StartDialogs = @()
+    $pressed = @{}
     while ((Get-Date) -lt $deadline) {
         Start-Sleep -Milliseconds 300
+        if ($DialogButton) {
+            foreach ($d in [NlsWin]::TopWindows([uint32]$p.Id)) {
+                if ([NlsWin]::ClassOf($d) -ne '#32770' -or -not [NlsWin]::IsWindowVisible($d) -or $pressed[$d]) { continue }
+                $kids = [NlsWin]::Children($d)
+                $btn = $kids | Where-Object { [NlsWin]::ClassOf($_) -eq 'Button' -and ([NlsWin]::TextOf($_) -replace '&', '') -eq $DialogButton } | Select-Object -First 1
+                if ($btn) {
+                    $text = @($kids | Where-Object { [NlsWin]::ClassOf($_) -eq 'Static' } | ForEach-Object { [NlsWin]::TextOf($_) } | Where-Object { $_ }) -join ' '
+                    $script:StartDialogs += "[$([NlsWin]::TextOf($d))] $text"
+                    [void][NlsWin]::PostMessage($btn, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)   # BM_CLICK
+                    $pressed[$d] = $true
+                }
+            }
+        }
         $h = Get-NppMainWindow $p
         if ($h -ne [IntPtr]::Zero) { Start-Sleep -Seconds 2; return @{ Process = $p; Hwnd = $h } }
     }
-    throw 'sandbox Notepad++ window did not appear'
+    # what is there instead (a dialog?): class, visibility, text of the process's windows and their static texts
+    $info = @()
+    if ($p.HasExited) { $info += "process exited, code $($p.ExitCode)" }
+    else {
+        foreach ($w in [NlsWin]::TopWindows([uint32]$p.Id)) {
+            $t = @([NlsWin]::Children($w) | Where-Object { [NlsWin]::ClassOf($_) -in 'Static', 'Button' } | ForEach-Object { [NlsWin]::TextOf($_) } | Where-Object { $_ })
+            $info += "[$([NlsWin]::ClassOf($w)) visible=$([NlsWin]::IsWindowVisible($w))] '$([NlsWin]::TextOf($w))' $($t -join ' / ')"
+        }
+    }
+    $script:LastStartFailure = @{ Process = $p; Info = $info }
+    throw ("sandbox Notepad++ window did not appear`n  " + ($info -join "`n  "))
 }
 
 function Close-SandboxNpp($npp, [int]$TimeoutSec = 30) {
@@ -144,13 +174,14 @@ function Test-NppMenuChecked($npp, [string]$Text) {
     return (([NlsWin]::GetMenuState($menu, [uint32]$id, 0) -band 0x8) -ne 0)   # MF_CHECKED
 }
 
-# Finds the process's dialog (#32770), reads its text and presses OK.
-function Close-NppDialog($npp, [int]$WaitSec = 10) {
+# Finds the process's dialog (#32770), reads its text, runs $BeforeClose (e.g. a screenshot) and presses OK.
+function Close-NppDialog($npp, [scriptblock]$BeforeClose = $null, [int]$WaitSec = 10) {
     $deadline = (Get-Date).AddSeconds($WaitSec)
     while ((Get-Date) -lt $deadline) {
         foreach ($h in [NlsWin]::TopWindows([uint32]$npp.Process.Id)) {
             if ([NlsWin]::ClassOf($h) -eq '#32770' -and [NlsWin]::IsWindowVisible($h)) {
                 $texts = [NlsWin]::Children($h) | Where-Object { [NlsWin]::ClassOf($_) -eq 'Static' } | ForEach-Object { [NlsWin]::TextOf($_) }
+                if ($BeforeClose) { & $BeforeClose }
                 [void][NlsWin]::PostMessage($h, $script:WM_COMMAND, [IntPtr]1, [IntPtr]::Zero)  # IDOK
                 Start-Sleep -Milliseconds 500
                 return (($texts | Where-Object { $_ }) -join "`n")
@@ -159,6 +190,16 @@ function Close-NppDialog($npp, [int]$WaitSec = 10) {
         Start-Sleep -Milliseconds 200
     }
     throw 'no dialog appeared'
+}
+
+function Get-StartDialogs { return @($script:StartDialogs) }
+
+# Puts the main window on top (for screenshots): topmost and back, then foreground.
+function Show-NppOnTop($npp) {
+    $flags = 0x0001 -bor 0x0002 -bor 0x0040   # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
+    [void][NlsWin]::SetWindowPos($npp.Hwnd, [IntPtr](-1), 0, 0, 0, 0, $flags)   # HWND_TOPMOST
+    [void][NlsWin]::SetWindowPos($npp.Hwnd, [IntPtr](-2), 0, 0, 0, 0, $flags)   # HWND_NOTOPMOST
+    [void][NlsWin]::SetForegroundWindow($npp.Hwnd)
 }
 
 Export-ModuleMember -Function *

@@ -1,13 +1,16 @@
 ﻿<#
   Build NoRemoteReopen (Release).
-    .\build.ps1                 x64 and x86 DLLs + unit tests (tests are run)
-    .\build.ps1 -Arch x86       one architecture only
+    .\build.ps1                 x64, x86 and (if the ARM64 tools are installed) arm64 DLLs + unit tests
+    .\build.ps1 -Arch arm64     one architecture only (arm64 is cross-compiled on an x64 PC)
     .\build.ps1 -NoTest         DLLs only
-  Output: build\x64\NoRemoteReopen.dll, build\x86\NoRemoteReopen.dll (+ NrrTests.exe)
-  Needs Visual Studio 2022 or later with "Desktop development with C++" (MSVC x64/x86 + Windows SDK).
+  Output: build\<arch>\NoRemoteReopen.dll (+ NrrTests.exe)
+  Unit tests run only where this machine can run the architecture (arm64 tests need an ARM64 PC).
+  Every DLL is checked with dumpbin /headers (machine 8664 / 14C / AA64).
+  Needs Visual Studio 2022 or later with "Desktop development with C++" (MSVC x64/x86 + Windows SDK);
+  arm64 also needs "MSVC ARM64 build tools" (Microsoft.VisualStudio.Component.VC.Tools.ARM64).
 #>
 param(
-    [ValidateSet('x64', 'x86', 'all')][string]$Arch = 'all',
+    [ValidateSet('x64', 'x86', 'arm64', 'all')][string]$Arch = 'all',
     [switch]$NoTest
 )
 $ErrorActionPreference = 'Stop'
@@ -21,7 +24,21 @@ if (-not $vs) { throw 'No Visual Studio with the MSVC x86/x64 tools was found.' 
 $common = '/nologo /std:c++17 /utf-8 /W4 /WX /EHsc /O2 /MT /GS /guard:cf /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /DNOMINMAX'
 $libSrc = 'src\MiniXml.cpp src\NetPath.cpp src\Cleaner.cpp src\Strings.cpp'
 $libs = 'user32.lib kernel32.lib shell32.lib comctl32.lib advapi32.lib'
-$archs = if ($Arch -eq 'all') { @('x64', 'x86') } else { @($Arch) }
+# ARM64 tools present = the default MSVC version has the ARM64 static C++ library (a partial install can
+# have aarch64 sanitizer libraries only)
+$vcVer = (Get-Content (Join-Path $vs 'VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt') -ErrorAction SilentlyContinue | Select-Object -First 1)
+$hasArm64 = [bool]$vcVer -and (Test-Path (Join-Path $vs "VC\Tools\MSVC\$($vcVer.Trim())\lib\arm64\libcpmt.lib"))
+if ($Arch -eq 'all') {
+    $archs = @('x64', 'x86')
+    if ($hasArm64) { $archs += 'arm64' } else { Write-Warning 'MSVC ARM64 build tools not installed: arm64 skipped.' }
+} else {
+    if ($Arch -eq 'arm64' -and -not $hasArm64) { throw 'MSVC ARM64 build tools (Microsoft.VisualStudio.Component.VC.Tools.ARM64) are not installed.' }
+    $archs = @($Arch)
+}
+# vcvarsall.bat argument per target, for the machine we run on (x64 or ARM64)
+$hostArm64 = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') -or ($env:PROCESSOR_ARCHITEW6432 -eq 'ARM64')
+$vcArg = if ($hostArm64) { @{ x64 = 'arm64_x64'; x86 = 'arm64_x86'; arm64 = 'arm64' } } else { @{ x64 = 'x64'; x86 = 'x86'; arm64 = 'x64_arm64' } }
+$machine = @{ x64 = '8664'; x86 = '14C'; arm64 = 'AA64' }
 
 Push-Location $root
 try {
@@ -29,7 +46,9 @@ try {
         $out = Join-Path $root "build\$a"
         $obj = Join-Path $root "build\obj\$a"
         New-Item -ItemType Directory -Force $out, $obj | Out-Null
-        $vcvars = Join-Path $vs ("VC\Auxiliary\Build\" + $(if ($a -eq 'x64') { 'vcvars64.bat' } else { 'vcvars32.bat' }))
+        $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvarsall.bat'
+        $vcenv = "set VSLANG=1033&& set `"PATH=$(Split-Path $vswhere);%PATH%`"&& call `"$vcvars`" $($vcArg[$a]) >nul"
+        $runTests = (-not $NoTest) -and (($a -ne 'arm64') -or $hostArm64)
 
         $cmds = @(
             "rc /nologo /fo `"$obj\NoRemoteReopen.res`" src\NoRemoteReopen.rc",
@@ -40,12 +59,17 @@ try {
         }
         Write-Host "== $a"
         foreach ($c in $cmds) {
-            cmd /c "set VSLANG=1033&& set `"PATH=$(Split-Path $vswhere);%PATH%`"&& call `"$vcvars`" >nul && $c"
+            cmd /c "$vcenv && $c"
             if ($LASTEXITCODE -ne 0) { throw "build failed: $c" }
         }
-        if (-not $NoTest) {
+        $hdr = cmd /c "$vcenv && dumpbin /nologo /headers `"$out\NoRemoteReopen.dll`"" | Select-String 'machine \('
+        Write-Host "  dumpbin /headers: $(if ($hdr) { $hdr.Line.Trim() })"
+        if (-not $hdr -or $hdr.Line -notmatch "\b$($machine[$a]) machine") { throw "wrong machine type for $a" }
+        if ($runTests) {
             & "$out\NrrTests.exe"
             if ($LASTEXITCODE -ne 0) { throw "unit tests failed ($a)" }
+        } elseif (-not $NoTest) {
+            Write-Host "  unit tests built, not run: this machine cannot run $a"
         }
         Get-Item "$out\NoRemoteReopen.dll" | Select-Object FullName, Length, LastWriteTime | Format-List
     }

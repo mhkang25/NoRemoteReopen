@@ -3,16 +3,27 @@ name: build
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+env:
+  NPP_VERSION: 8.9.9.1
 
 jobs:
   build:
+    # x64 machine: x64 and x86 natively, arm64 cross-compiled
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build x64 and x86, run unit tests
+      - name: Build x64, x86, arm64, check machine types, run unit tests (x64, x86)
         shell: powershell
-        run: .\build.ps1
+        run: |
+          .\build.ps1
+          if (-not (Test-Path build\arm64\NoRemoteReopen.dll)) { throw 'arm64 DLL was not built' }
+
+      - name: Release packages
+        shell: powershell
+        run: .\package.ps1 -NoBuild
 
       - uses: actions/upload-artifact@v7
         with:
@@ -20,3 +31,122 @@ jobs:
           path: |
             build/x64/NoRemoteReopen.dll
             build/x86/NoRemoteReopen.dll
+            build/arm64/NoRemoteReopen.dll
+            build/arm64/NrrTests.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: NoRemoteReopen-release
+          path: |
+            build/release/
+            build/package/nppPluginList-entries.json
+
+  npp-test:
+    # Real Notepad++ (official portable build) with the plugin, on each architecture
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: windows-11-arm
+            asset: portable.arm64.zip
+          - arch: x64
+            runner: windows-2022
+            asset: portable.x64.zip
+          - arch: x86
+            runner: windows-2022
+            asset: portable.zip
+    runs-on: ${{ matrix.runner }}
+    name: notepad++ ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: NoRemoteReopen-dlls
+          path: build
+
+      - name: Machine and desktop
+        shell: powershell
+        run: |
+          "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE  OS=$((Get-CimInstance Win32_OperatingSystem).Caption)"
+          "user=$env:USERNAME  session=$((Get-Process -Id $PID).SessionId)"
+          query user 2>&1 | Out-String
+          Add-Type -AssemblyName System.Windows.Forms
+          "screen: $([Windows.Forms.SystemInformation]::VirtualScreen)  interactive: $([Environment]::UserInteractive)"
+          "windows on the desktop:"
+          Get-Process | Where-Object { $_.MainWindowHandle -ne 0 } | Format-Table Id, ProcessName, MainWindowTitle -AutoSize | Out-String -Width 200
+          exit 0
+
+      - name: Clear the desktop (windows-11-arm image)
+        if: matrix.arch == 'arm64'
+        shell: powershell
+        run: |
+          # The image shows "Choose privacy settings for your device" on top of everything; it would hide Notepad++ in the screenshots.
+          # It is a CloudExperienceHost page (WWAHost) started by UserOOBEBroker, not a normal main window.
+          (Get-Process | Sort-Object ProcessName | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ' '
+          $p = Get-Process -Name WWAHost, UserOOBEBroker, CloudExperienceHostBroker -ErrorAction SilentlyContinue
+          $p | Format-Table Id, ProcessName, Path -AutoSize | Out-String -Width 200
+          $p | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+          # then the Start menu is open and a WSL console is on the desktop: Esc, minimize all
+          Add-Type -Name Kb -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);'
+          foreach ($i in 1..2) { [W.Kb]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero); [W.Kb]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500 }
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep -Seconds 2
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object Drawing.Bitmap 1024, 768
+          $g = [Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0, 0, 0, 0, $bmp.Size); $g.Dispose()
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\shots" | Out-Null
+          $bmp.Save("$env:RUNNER_TEMP\shots\arm64-desktop-before-tests.png"); $bmp.Dispose()
+          exit 0
+
+      - name: Unit tests (arm64, native)
+        if: matrix.arch == 'arm64'
+        shell: powershell
+        run: |
+          & build\arm64\NrrTests.exe
+          if ($LASTEXITCODE -ne 0) { throw 'unit tests failed' }
+
+      - name: Notepad++ ${{ env.NPP_VERSION }} ${{ matrix.arch }} portable
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "npp.$env:NPP_VERSION.${{ matrix.asset }}"
+          gh release download "v$env:NPP_VERSION" -R notepad-plus-plus/notepad-plus-plus -p $zip -D $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw "download failed: $zip" }
+          Expand-Archive (Join-Path $env:RUNNER_TEMP $zip) sandbox\npp
+          (Get-Item sandbox\npp\notepad++.exe).VersionInfo | Format-List FileVersion, ProductVersion
+
+      - name: Network share and drive
+        shell: powershell
+        run: |
+          $share = (New-Item -ItemType Directory -Force sandbox\netshare).FullName
+          New-SmbShare -Name nrrshare -Path $share -FullAccess Everyone | Out-Null
+          net use Y: \\localhost\nrrshare /persistent:no
+          if (-not (Test-Path Y:\)) { throw 'Y: not connected' }
+
+      - name: Notepad++ tests (English, Korean, unreachable host)
+        shell: powershell
+        run: |
+          .\tests\sandbox\Run-SandboxTests.ps1 -Npp npp -Drive Y -ShareUnc \\localhost\nrrshare -ShotDir "$env:RUNNER_TEMP\shots"
+          if ($LASTEXITCODE -ne 0) { throw 'Notepad++ tests failed' }
+
+      - name: Collect results
+        if: always()
+        shell: powershell
+        run: |
+          $out = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\results"
+          foreach ($f in 'sandbox\npp\session.xml', 'sandbox\npp\config.xml', 'sandbox\npp\plugins\Config\NoRemoteReopen.log', 'sandbox\npp\plugins\Config\NoRemoteReopen.ini') {
+            if (Test-Path $f) { Copy-Item $f $out }
+          }
+          if (Test-Path "$env:RUNNER_TEMP\shots") { Copy-Item "$env:RUNNER_TEMP\shots\*" $out }
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: npp-test-${{ matrix.arch }}
+          path: ${{ runner.temp }}/results/

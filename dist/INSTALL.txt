@@ -10,14 +10,15 @@ What it does
   - The UI is English; it is Korean when Notepad++ runs with the Korean localization.
 
 Supported
-  Notepad++ 64-bit (x64) and 32-bit (x86). Tested with 8.7 and 8.9.6.2.
+  Notepad++ 64-bit (x64), 32-bit (x86) and ARM64. Tested with 8.7 and 8.9.6.2
+  (ARM64: 8.9.9.1 on GitHub's windows-11-arm runner only).
 
 Install
   1. Unzip anywhere.
   2. Right-click 설치.ps1 (= install) > "Run with PowerShell".
   3. Accept the UAC prompt.
   4. The script finds installed Notepad++ (64- and 32-bit) and copies the matching DLL
-     (x64\ or x86\). If Notepad++ is running it asks whether to send a close request
+     (x64\, x86\ or arm64\). If Notepad++ is running it asks whether to send a close request
      (like clicking X) or to wait until you close it. It never kills Notepad++.
   5. Start Notepad++: Plugins > No Remote Reopen.
   Target, e.g.: C:\Program Files\Notepad++\plugins\NoRemoteReopen\NoRemoteReopen.dll
