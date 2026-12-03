@@ -290,7 +290,7 @@ if (-not $Only -or $Only -eq 'E') {
     Check ($msg -match 'Closed 2 network file') '2 network files closed'
     Check ($msg -match 'net_dirty') 'modified file reported as not closed'
     Check ((Get-OpenFileCount $n) -eq 2) '2 tabs left (local + modified)'
-    Invoke-NppMenu $n $menu.About
+    Invoke-NppMenu $n $menu.About -Parent 'No Remote Reopen'
     $msg = Close-NppDialog $n { Save-Shot "$Npp-E-about-english" }
     Write-Host ("  about: " + ($msg -replace "`n", ' / '))
     Check ($msg.Contains($developer)) 'About (English) shows the developer line'
@@ -313,7 +313,7 @@ if (-not $Only -or $Only -eq 'K') {
     $msg = Close-NppDialog $n { Save-Shot "$Npp-K-close-now-dialog-korean" }
     Write-Host ("  dialog: " + ($msg -replace "`n", ' / '))
     Check ($msg -match '1개를 닫았습니다') 'Korean dialog text'
-    Invoke-NppMenu $n '정보'
+    Invoke-NppMenu $n '정보' -Parent '원격 파일 다시 안 열기', 'No Remote Reopen'
     $msg = Close-NppDialog $n { Save-Shot "$Npp-K-about-korean" }
     Write-Host ("  about: " + ($msg -replace "`n", ' / '))
     Check ($msg.Contains($developer)) 'About (Korean) shows the same developer line'

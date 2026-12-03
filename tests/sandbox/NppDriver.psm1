@@ -66,6 +66,22 @@ public static class NlsWin
         }
         return -1;
     }
+    // same, but only inside the submenu named parent (e.g. the plugin's own submenu)
+    public static int FindMenuIdIn(IntPtr menu, string parent, string text)
+    {
+        int n = GetMenuItemCount(menu);
+        for (int i = 0; i < n; i++)
+        {
+            IntPtr sub = GetSubMenu(menu, i);
+            if (sub == IntPtr.Zero) continue;
+            var s = new StringBuilder(256);
+            GetMenuString(menu, (uint)i, s, 256, 0x400 /*MF_BYPOSITION*/);
+            if (s.ToString().Replace("&", "") == parent) return FindMenuId(sub, text);
+            int id = FindMenuIdIn(sub, parent, text);
+            if (id != -1) return id;
+        }
+        return -1;
+    }
 }
 '@
 
@@ -162,9 +178,14 @@ function Send-Text($npp, [string]$Text) {
     Start-Sleep -Milliseconds 500
 }
 
-function Invoke-NppMenu($npp, [string]$Text) {
-    $id = [NlsWin]::FindMenuId([NlsWin]::GetMenu($npp.Hwnd), $Text)
-    if ($id -lt 0) { throw "menu item not found: $Text" }
+# -Parent: look only in a submenu with one of these names (other plugins have items with the
+# same text, e.g. "About")
+function Invoke-NppMenu($npp, [string]$Text, [string[]]$Parent = @()) {
+    $m = [NlsWin]::GetMenu($npp.Hwnd)
+    $id = -1
+    if ($Parent) { foreach ($p in $Parent) { if ($id -lt 0) { $id = [NlsWin]::FindMenuIdIn($m, $p, $Text) } } }
+    else { $id = [NlsWin]::FindMenuId($m, $Text) }
+    if ($id -lt 0) { throw "menu item not found: $Parent > $Text" }
     [void][NlsWin]::PostMessage($npp.Hwnd, $script:WM_COMMAND, [IntPtr]$id, [IntPtr]::Zero)
 }
 
@@ -183,10 +204,14 @@ function Close-NppDialog($npp, [scriptblock]$BeforeClose = $null, [int]$WaitSec 
             if ([NlsWin]::ClassOf($h) -eq '#32770' -and [NlsWin]::IsWindowVisible($h)) {
                 $texts = [NlsWin]::Children($h) | Where-Object { [NlsWin]::ClassOf($_) -eq 'Static' } | ForEach-Object { [NlsWin]::TextOf($_) }
                 if ($BeforeClose) { & $BeforeClose }
-                [void][NlsWin]::PostMessage($h, $script:WM_COMMAND, [IntPtr]1, [IntPtr]::Zero)  # IDOK
+                # press its (first) button, as a user would; IDOK as fallback
+                $btn = [NlsWin]::Children($h) | Where-Object { [NlsWin]::ClassOf($_) -eq 'Button' } | Select-Object -First 1
+                if ($btn) { [void][NlsWin]::PostMessage($btn, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) }   # BM_CLICK
+                else { [void][NlsWin]::PostMessage($h, $script:WM_COMMAND, [IntPtr]1, [IntPtr]::Zero) }   # IDOK
                 # wait until it is gone, so the next Close-NppDialog does not read this one again
                 $gone = (Get-Date).AddSeconds(5)
-                while ([NlsWin]::IsWindow($h) -and (Get-Date) -lt $gone) { Start-Sleep -Milliseconds 100 }
+                while ([NlsWin]::IsWindow($h) -and [NlsWin]::IsWindowVisible($h) -and (Get-Date) -lt $gone) { Start-Sleep -Milliseconds 100 }
+                if ([NlsWin]::IsWindow($h) -and [NlsWin]::IsWindowVisible($h)) { throw 'dialog did not close' }
                 Start-Sleep -Milliseconds 300
                 return (($texts | Where-Object { $_ }) -join "`n")
             }
